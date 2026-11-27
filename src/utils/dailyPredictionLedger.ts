@@ -192,25 +192,81 @@ export function getOrLockDailyPrediction(
   return snapshot;
 }
 
-/**
- * Computes the complete Success Attribution Report ("Bilan des Numéros Gagnants Prédits avec Succès")
- * across the latest `sampleSize` official draws, strictly honoring daily immutability (cutoff < drawDate)
- * and attributing every matched winning number to the exact method(s) that predicted it.
- */
-export function computeSuccessReport(
-  allDraws: Draw[],
-  sampleSize: number = 40
-): {
+export interface MonthlySuccessBreakdown {
+  monthKey: string; // YYYY-MM
+  monthLabel: string; // e.g. "Octobre 2026"
+  drawsEvaluated: number;
+  drawsWithSuccess: number;
+  uniqueWinnersFound: number;
+  methodHitsTotal: number;
+  topMethodShortName: string;
+}
+
+export interface SuccessReportOutput {
   entries: SuccessWinningEntry[];
   methodSummaries: SuccessMethodSummary[];
+  monthlyBreakdown: MonthlySuccessBreakdown[];
+  availableMonths: { key: string; label: string }[];
+  availableGames: string[];
+  dateRange: { from: string; to: string };
+  distinctDaysCount: number;
   totalUniqueWinnersFound: number;
   totalMethodHits: number;
   drawsWithAtLeast1Success: number;
   drawsWithAtLeast2Success: number;
   evaluatedCount: number;
   bestMethod: SuccessMethodSummary;
-} {
-  const evaluatedDraws = allDraws.slice(0, Math.min(sampleSize, allDraws.length));
+}
+
+const SUCCESS_REPORT_CACHE = new Map<string, SuccessReportOutput>();
+
+function subtractDaysISO(isoDate: string, days: number): string {
+  const parts = isoDate.split('-').map((p) => parseInt(p, 10));
+  if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().split('T')[0];
+}
+
+const MONTH_NAMES_FR = [
+  'Janvier',
+  'Février',
+  'Mars',
+  'Avril',
+  'Mai',
+  'Juin',
+  'Juillet',
+  'Août',
+  'Septembre',
+  'Octobre',
+  'Novembre',
+  'Décembre',
+];
+
+function formatMonthLabelFR(monthKey: string): string {
+  const [y, m] = monthKey.split('-');
+  const idx = parseInt(m, 10) - 1;
+  const label = MONTH_NAMES_FR[idx] || m;
+  return `${label} ${y}`;
+}
+
+/**
+ * Computes the complete Success Attribution Report ("Bilan des Numéros Gagnants Prédits avec Succès")
+ * at the scale of 1 month or more (`periodDays`: 30, 60, 90, 180), strictly honoring daily immutability
+ * (cutoff < drawDate) and attributing every matched winning number to the exact method(s) that found it.
+ */
+export function computeSuccessReport(
+  allDraws: Draw[],
+  periodDays: number = 30
+): SuccessReportOutput {
+  const latestDrawDate = allDraws[0]?.drawDate || new Date().toISOString().split('T')[0];
+  const latestDrawId = allDraws[0]?.id || 'empty';
+  const cacheKey = `${allDraws.length}__${latestDrawId}__${periodDays}`;
+  const cached = SUCCESS_REPORT_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const startDateCutoff = subtractDaysISO(latestDrawDate, Math.max(29, periodDays - 1));
+  const evaluatedDraws = allDraws.filter((d) => d.drawDate >= startDateCutoff);
   const ledgerMap = loadLedgerMap();
 
   const allMethodKeys: (MethodId | 'quantum')[] = [
@@ -248,16 +304,36 @@ export function computeSuccessReport(
     quantum: { totalFound: 0, drawsAtLeast1: 0, drawsAtLeast2: 0, exactOrder: 0, recentHits: [] },
   };
 
+  const monthAccumulators = new Map<
+    string,
+    {
+      drawsEvaluated: number;
+      drawsWithSuccess: number;
+      uniqueWinnersFound: number;
+      methodHitsTotal: number;
+      methodCounts: Record<MethodId | 'quantum', number>;
+    }
+  >();
+
+  const distinctDays = new Set<string>();
+  const gameNamesSet = new Set<string>();
   const entries: SuccessWinningEntry[] = [];
   let totalUniqueWinnersFound = 0;
   let totalMethodHits = 0;
   let drawsWithAtLeast1Success = 0;
   let drawsWithAtLeast2Success = 0;
 
-  evaluatedDraws.forEach((draw, dIdx) => {
-    const remainingSlice = allDraws.slice(dIdx + 1);
-    const priorDraws = getStrictlyPriorDraws(remainingSlice, draw.drawDate);
-    if (priorDraws.length < 15) return;
+  const priorWindowByDate = new Map<string, Draw[]>();
+
+  for (let i = 0; i < evaluatedDraws.length; i++) {
+    const draw = evaluatedDraws[i];
+    let priorDraws = priorWindowByDate.get(draw.drawDate);
+    if (!priorDraws) {
+      const strictPrior = allDraws.filter((d) => d.drawDate < draw.drawDate);
+      priorDraws = strictPrior.slice(0, 700);
+      priorWindowByDate.set(draw.drawDate, priorDraws);
+    }
+    if (priorDraws.length < 15) continue;
 
     const lockedKey = `${draw.drawDate}__${draw.slot}`;
     const existingLocked = ledgerMap[lockedKey];
@@ -337,7 +413,7 @@ export function computeSuccessReport(
           hitsPerMethodThisDraw[mKey]++;
           accumulators[mKey].totalFound++;
           if (isExactOrder) accumulators[mKey].exactOrder++;
-          if (accumulators[mKey].recentHits.length < 18) {
+          if (accumulators[mKey].recentHits.length < 24) {
             accumulators[mKey].recentHits.push({
               num: officialNum,
               drawDate: draw.drawDate,
@@ -372,16 +448,42 @@ export function computeSuccessReport(
     if (uniqueFound >= 1) drawsWithAtLeast1Success++;
     if (uniqueFound >= 2) drawsWithAtLeast2Success++;
 
-    // Determine inter-day optimization note passed forward to next day (J+1)
+    distinctDays.add(draw.drawDate);
+    if (draw.drawName) gameNamesSet.add(draw.drawName.trim().toUpperCase());
+
+    const monthKey = draw.drawDate.slice(0, 7);
+    const mAcc = monthAccumulators.get(monthKey) || {
+      drawsEvaluated: 0,
+      drawsWithSuccess: 0,
+      uniqueWinnersFound: 0,
+      methodHitsTotal: 0,
+      methodCounts: {
+        method1: 0,
+        method2: 0,
+        method3: 0,
+        method4: 0,
+        method5: 0,
+        quantum: 0,
+      },
+    };
+    mAcc.drawsEvaluated++;
+    if (uniqueFound >= 1) mAcc.drawsWithSuccess++;
+    mAcc.uniqueWinnersFound += uniqueFound;
+    mAcc.methodHitsTotal += hitsSum;
+    allMethodKeys.forEach((mk) => {
+      mAcc.methodCounts[mk] += hitsPerMethodThisDraw[mk];
+    });
+    monthAccumulators.set(monthKey, mAcc);
+
     const topPerformingToday = allMethodKeys
       .filter((k) => k !== 'quantum' && hitsPerMethodThisDraw[k] > 0)
       .sort((a, b) => hitsPerMethodThisDraw[b] - hitsPerMethodThisDraw[a]);
 
     const nextDayOptimizationSummary =
       topPerformingToday.length > 0
-        ? `Renforcement reporté au jour suivant (J+1) pour ${topPerformingToday
+        ? `Renforcement reporté à J+1 pour ${topPerformingToday
             .map((k) => METHOD_META[k].shortName)
-            .join(', ')} suite à ${uniqueFound} numéro(s) gagnant(s) validé(s). Prédiction du ${draw.drawDate} maintenue fixe.`
+            .join(', ')} (${uniqueFound} gagnant${uniqueFound > 1 ? 's' : ''} validé${uniqueFound > 1 ? 's' : ''}). Prédiction du ${draw.drawDate} figée.`
         : `Ajustement de phase quantique & tunneling Machine→Gagnant transmis uniquement au jour suivant (J+1).`;
 
     entries.push({
@@ -400,7 +502,7 @@ export function computeSuccessReport(
       totalHitsAcrossMethods: hitsSum,
       nextDayOptimizationSummary,
     });
-  });
+  }
 
   const latestQuantum = computeQuantumState(
     allDraws,
@@ -428,7 +530,6 @@ export function computeSuccessReport(
     };
   });
 
-  // Sort summaries by total winning numbers found descending (keep Quantum clearly visible)
   const baseMethodsSorted = methodSummaries
     .filter((m) => m.id !== 'quantum')
     .sort((a, b) => b.totalWinningNumbersFound - a.totalWinningNumbersFound);
@@ -436,9 +537,41 @@ export function computeSuccessReport(
   const quantumSummary = methodSummaries.find((m) => m.id === 'quantum')!;
   const orderedSummaries = [quantumSummary, ...baseMethodsSorted];
 
-  return {
+  const monthlyBreakdown: MonthlySuccessBreakdown[] = Array.from(monthAccumulators.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([monthKey, mAcc]) => {
+      const topMethodKey = (Object.keys(mAcc.methodCounts) as (MethodId | 'quantum')[])
+        .filter((k) => k !== 'quantum')
+        .sort((a, b) => mAcc.methodCounts[b] - mAcc.methodCounts[a])[0];
+      return {
+        monthKey,
+        monthLabel: formatMonthLabelFR(monthKey),
+        drawsEvaluated: mAcc.drawsEvaluated,
+        drawsWithSuccess: mAcc.drawsWithSuccess,
+        uniqueWinnersFound: mAcc.uniqueWinnersFound,
+        methodHitsTotal: mAcc.methodHitsTotal,
+        topMethodShortName: topMethodKey ? METHOD_META[topMethodKey].shortName : 'N/A',
+      };
+    });
+
+  const availableMonths = monthlyBreakdown.map((mb) => ({
+    key: mb.monthKey,
+    label: mb.monthLabel,
+  }));
+
+  const availableGames = Array.from(gameNamesSet).sort((a, b) => a.localeCompare(b, 'fr'));
+
+  const result: SuccessReportOutput = {
     entries,
     methodSummaries: orderedSummaries,
+    monthlyBreakdown,
+    availableMonths,
+    availableGames,
+    dateRange: {
+      from: entries[entries.length - 1]?.drawDate || startDateCutoff,
+      to: entries[0]?.drawDate || latestDrawDate,
+    },
+    distinctDaysCount: distinctDays.size,
     totalUniqueWinnersFound,
     totalMethodHits,
     drawsWithAtLeast1Success,
@@ -446,4 +579,10 @@ export function computeSuccessReport(
     evaluatedCount: entries.length,
     bestMethod: baseMethodsSorted[0] || quantumSummary,
   };
+
+  if (SUCCESS_REPORT_CACHE.size > 8) {
+    SUCCESS_REPORT_CACHE.clear();
+  }
+  SUCCESS_REPORT_CACHE.set(cacheKey, result);
+  return result;
 }

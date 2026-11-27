@@ -19,6 +19,7 @@ import rawMatrices from '../data/lottoMatricePlus_ci_matrices.json';
 
 
 const MATRICES_BY_DATE = rawMatrices as Record<string, MatrixItem[]>;
+const SORTED_MATRIX_DATES = Object.keys(MATRICES_BY_DATE).sort().reverse();
 
 /**
  * Decomposes a 12-digit matrix or clavier key into direct 2-digit pairs and triplet modulo sums.
@@ -122,10 +123,11 @@ export function findMatrixForDateAndSlot(
   if (list && list.length > 0) {
     // 1. Try matching draw name
     if (drawName) {
+      const lower = drawName.toLowerCase();
       const byName = list.find(
         (m) =>
-          m.drawName.toLowerCase().includes(drawName.toLowerCase()) ||
-          drawName.toLowerCase().includes(m.drawName.toLowerCase())
+          m.drawName.toLowerCase().includes(lower) ||
+          lower.includes(m.drawName.toLowerCase())
       );
       if (byName) return byName;
     }
@@ -139,13 +141,13 @@ export function findMatrixForDateAndSlot(
   }
 
   // Fallback: look for the most recent date with a matrix for this slot/hour
-  const allDates = Object.keys(MATRICES_BY_DATE).sort().reverse();
-  for (const d of allDates) {
-    const dList = MATRICES_BY_DATE[d];
+  const lowerDrawName = drawName ? drawName.toLowerCase() : '';
+  for (let i = 0; i < Math.min(SORTED_MATRIX_DATES.length, 30); i++) {
+    const dList = MATRICES_BY_DATE[SORTED_MATRIX_DATES[i]];
     if (dList && dList.length > 0) {
-      if (drawName) {
+      if (lowerDrawName) {
         const byName = dList.find((m) =>
-          m.drawName.toLowerCase().includes(drawName.toLowerCase())
+          m.drawName.toLowerCase().includes(lowerDrawName)
         );
         if (byName) return byName;
       }
@@ -154,8 +156,8 @@ export function findMatrixForDateAndSlot(
     }
   }
 
-  return allDates.length > 0 && MATRICES_BY_DATE[allDates[0]]?.length > 0
-    ? MATRICES_BY_DATE[allDates[0]][0]
+  return SORTED_MATRIX_DATES.length > 0 && MATRICES_BY_DATE[SORTED_MATRIX_DATES[0]]?.length > 0
+    ? MATRICES_BY_DATE[SORTED_MATRIX_DATES[0]][0]
     : null;
 }
 
