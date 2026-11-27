@@ -11,12 +11,14 @@ import {
   History,
   Trophy,
   Award,
+  Crosshair,
 } from 'lucide-react';
 
 export type ActiveTab =
   | 'overview'
   | 'predictions'
   | 'success'
+  | 'advice'
   | 'generator'
   | 'tickets'
   | 'statistics'
@@ -44,6 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'overview', label: 'Accueil', icon: LayoutDashboard },
     { id: 'predictions', label: 'Prédictions', icon: Sparkles },
     { id: 'success', label: 'Bilan Succès', icon: Award },
+    { id: 'advice', label: 'À Jouer', icon: Crosshair },
     { id: 'generator', label: 'Simulateur', icon: Dices },
     { id: 'tickets', label: 'Tickets', icon: Ticket },
     { id: 'statistics', label: 'Analyses', icon: BarChart3 },
@@ -54,9 +57,9 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90 w-full max-w-full overflow-x-hidden shadow-2xs">
       <div className="max-w-[1600px] w-full mx-auto px-3 sm:px-5 lg:px-6">
-        <div className="flex items-center justify-between gap-2 xl:gap-4 h-16">
+        <div className="flex items-center justify-between gap-2 xl:gap-3 h-16">
           {/* Zone 1: Brand Wordmark & Emblem */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => onTabChange('overview')}
               className="flex items-center gap-2 text-left cursor-pointer group transition-transform active:scale-[0.98]"
@@ -81,7 +84,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Zone 2: Harmonized Desktop Navigation Tabs */}
-          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 bg-slate-100/80 p-1 rounded-xl border border-slate-200/70 min-w-0">
+          <nav className="hidden lg:flex items-center gap-0.5 bg-slate-100/80 p-1 rounded-xl border border-slate-200/70 min-w-0">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               const IconComponent = item.icon;
@@ -89,7 +92,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   key={item.id}
                   onClick={() => onTabChange(item.id)}
-                  className={`inline-flex items-center gap-1 px-2 xl:px-2.5 py-1.5 text-[11px] xl:text-xs rounded-lg font-medium whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-1.5 xl:px-2.5 py-1.5 text-[11px] xl:text-xs rounded-lg font-medium whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     isActive
                       ? 'bg-white text-[#0F3E2E] font-bold shadow-xs border border-slate-200/80 ring-1 ring-black/5'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'

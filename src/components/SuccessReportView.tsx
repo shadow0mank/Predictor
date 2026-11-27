@@ -20,6 +20,7 @@ import {
 interface SuccessReportViewProps {
   draws: Draw[];
   onNavigateToPredictions?: () => void;
+  onNavigateToAdvice?: () => void;
 }
 
 const PERIOD_OPTIONS: { days: number; label: string }[] = [
@@ -32,6 +33,7 @@ const PERIOD_OPTIONS: { days: number; label: string }[] = [
 export const SuccessReportView: React.FC<SuccessReportViewProps> = ({
   draws,
   onNavigateToPredictions,
+  onNavigateToAdvice,
 }) => {
   const [periodDays, setPeriodDays] = useState<number>(30);
   const [monthFilter, setMonthFilter] = useState<string>('all');
@@ -166,6 +168,15 @@ export const SuccessReportView: React.FC<SuccessReportViewProps> = ({
                 </button>
               ))}
             </div>
+            {onNavigateToAdvice && (
+              <button
+                onClick={onNavigateToAdvice}
+                className="px-3.5 py-2 bg-[#0F3E2E] hover:bg-[#0A291E] text-white text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Numéros précis à jouer</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#FE932C]" />
+              </button>
+            )}
           </div>
         </div>
 

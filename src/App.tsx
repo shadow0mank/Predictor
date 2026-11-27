@@ -17,6 +17,7 @@ import { MethodRankingView } from './components/MethodRankingView';
 import { BallGeneratorView } from './components/BallGeneratorView';
 import { VirtualTicketsView } from './components/VirtualTicketsView';
 import { SuccessReportView } from './components/SuccessReportView';
+import { PlayerAdviceView } from './components/PlayerAdviceView';
 import { Check, ShieldCheck } from 'lucide-react';
 
 export default function App() {
@@ -136,6 +137,15 @@ export default function App() {
           <SuccessReportView
             draws={draws}
             onNavigateToPredictions={() => handleNavigateTab('predictions')}
+            onNavigateToAdvice={() => handleNavigateTab('advice')}
+          />
+        )}
+
+        {activeTab === 'advice' && (
+          <PlayerAdviceView
+            draws={draws}
+            onNavigateToBilan={() => handleNavigateTab('success')}
+            onNavigateToTickets={() => handleNavigateTab('tickets')}
           />
         )}
 
