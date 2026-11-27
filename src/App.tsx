@@ -16,6 +16,7 @@ import { HistoryTable } from './components/HistoryTable';
 import { MethodRankingView } from './components/MethodRankingView';
 import { BallGeneratorView } from './components/BallGeneratorView';
 import { VirtualTicketsView } from './components/VirtualTicketsView';
+import { SuccessReportView } from './components/SuccessReportView';
 import { Check, ShieldCheck } from 'lucide-react';
 
 export default function App() {
@@ -128,6 +129,13 @@ export default function App() {
           <PredictionSpace
             draws={draws}
             selectedSlotInit={selectedSlotForPredictions}
+          />
+        )}
+
+        {activeTab === 'success' && (
+          <SuccessReportView
+            draws={draws}
+            onNavigateToPredictions={() => handleNavigateTab('predictions')}
           />
         )}
 

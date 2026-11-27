@@ -15,6 +15,7 @@ import { runMethod1, runMethod2, runMethod3 } from './algorithms';
 import { runMethod4 } from './matrixAlgorithm';
 import { runMethod5 } from './ghanaWebAlgorithm';
 import { computeNumberStatistics } from './probability';
+import { getStrictlyPriorDraws } from './quantumCalibration';
 
 export interface ChamberBallParticle {
   id: number;
@@ -56,7 +57,7 @@ const SLOT_META: Record<DrawSlot, { name: string; time: string }> = {
 };
 
 /**
- * Computes winning numbers based on all studies conducted
+ * Computes winning numbers based on all studies conducted (causally locked to closed prior days)
  */
 export function generateSimulatedDraw(
   draws: Draw[],
@@ -66,17 +67,19 @@ export function generateSimulatedDraw(
 ): SimulationResult {
   const meta = SLOT_META[slot] || SLOT_META.morning;
   const todayStr = targetDate || new Date().toISOString().split('T')[0];
+  const causalDraws = getStrictlyPriorDraws(draws, todayStr);
+  const evalDraws = causalDraws.length >= 10 ? causalDraws : draws;
 
-  // 1. Execute all 5 foundational studies
-  const m1 = runMethod1(draws, slot, 365);
-  const m2 = runMethod2(draws, slot, todayStr, meta.time, 'enriched');
-  const m3 = runMethod3(draws, slot, todayStr, 20);
-  const m4 = runMethod4(draws, slot, todayStr, meta.time, meta.name);
-  const m5 = runMethod5(draws, slot, meta.time);
+  // 1. Execute all 5 foundational studies on strictly prior closed days
+  const m1 = runMethod1(evalDraws, slot, 365, todayStr);
+  const m2 = runMethod2(evalDraws, slot, todayStr, meta.time, 'enriched');
+  const m3 = runMethod3(evalDraws, slot, todayStr, 20, meta.name, true);
+  const m4 = runMethod4(evalDraws, slot, todayStr, meta.time, meta.name);
+  const m5 = runMethod5(evalDraws, slot, meta.time, todayStr);
 
   // Historical statistics for the slot
-  const slotDraws = draws.filter((d) => d.slot === slot);
-  const slotStats = computeNumberStatistics(slotDraws.length >= 10 ? slotDraws : draws);
+  const slotDraws = evalDraws.filter((d) => d.slot === slot);
+  const slotStats = computeNumberStatistics(slotDraws.length >= 10 ? slotDraws : evalDraws);
   const slotStatsMap = new Map(slotStats.map((s) => [s.num, s]));
   const maxSlotFreq = Math.max(...slotStats.map((s) => s.count), 1);
 

@@ -339,3 +339,98 @@ export interface VirtualTicket {
   multiplier?: number;
 }
 
+export type MethodId = 'method1' | 'method2' | 'method3' | 'method4' | 'method5';
+
+export interface QuantumCandidateTelemetry {
+  num: number;
+  probability: number;
+  phaseScore: number;
+  tunnelingScore: number;
+  quboField: number;
+}
+
+export interface QuantumStateVector {
+  targetDate: string;
+  cutoffDate: string;
+  priorDrawsCount: number;
+  interDayFeedbackDays: number;
+  amplitudes: Record<number, number>;
+  harmonicResonance: Record<number, number>;
+  machineTunneling: Record<number, number>;
+  methodWeights: Record<MethodId, number>;
+  bestQuboPair: [number, number];
+  topQuantumCandidates: QuantumCandidateTelemetry[];
+  nextDayOptimizationNotes: string[];
+}
+
+export interface DailyLockedPrediction {
+  key: string; // `${targetDate}__${slot}`
+  targetDate: string;
+  slot: DrawSlot;
+  slotTime: string;
+  gameName: string;
+  lockedAt: string;
+  cutoffDate: string;
+  method1: number[];
+  method2: number[];
+  method3: number[];
+  method4: number[];
+  method5: number[];
+  consensus: number[];
+  quantumTop5: number[];
+  quantumWeights: Record<MethodId, number>;
+  nextDayNotes: string[];
+}
+
+export interface WinnerMethodHit {
+  methodId: MethodId | 'quantum';
+  methodName: string;
+  shortName: string;
+  predictedPos: number;
+  isExactOrder: boolean;
+}
+
+export interface WinningNumberAttribution {
+  num: number;
+  realPos: number;
+  foundBy: WinnerMethodHit[];
+}
+
+export interface SuccessWinningEntry {
+  drawId: string;
+  drawDate: string;
+  drawTime: string;
+  slot: DrawSlot;
+  drawName: string;
+  officialNumbers: number[];
+  isFrozenSnapshot: boolean;
+  lockedAt?: string;
+  cutoffDate: string;
+  methodPredictions: Record<MethodId | 'quantum', number[]>;
+  winningMatches: WinningNumberAttribution[];
+  totalUniqueWinnersFound: number;
+  totalHitsAcrossMethods: number;
+  nextDayOptimizationSummary: string;
+}
+
+export interface SuccessMethodSummary {
+  id: MethodId | 'quantum';
+  name: string;
+  shortName: string;
+  totalWinningNumbersFound: number;
+  drawsEvaluated: number;
+  drawsWithAtLeast1Winner: number;
+  drawsWithAtLeast2Winners: number;
+  exactOrderCount: number;
+  adaptiveWeightForTomorrow: number;
+  recentWinningNumbers: {
+    num: number;
+    drawDate: string;
+    drawName: string;
+    predictedPos: number;
+    realPos: number;
+    isExactOrder: boolean;
+  }[];
+}
+
+

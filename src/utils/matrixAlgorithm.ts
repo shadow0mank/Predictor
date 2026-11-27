@@ -11,10 +11,10 @@ import {
 import {
   computeNumberStatistics,
   buildPairCoOccurrenceMap,
-  findBestCoOccurringPair,
 } from './probability';
 import { runMethod1, runMethod2, runMethod3 } from './algorithms';
 import { runMethod5, normalizeDrawHour } from './ghanaWebAlgorithm';
+import { computeQuantumState, getStrictlyPriorDraws, solveQubo5Selection } from './quantumCalibration';
 import rawMatrices from '../data/lottoMatricePlus_ci_matrices.json';
 
 
@@ -259,15 +259,19 @@ export function runMethod4(
     }
   });
 
-  // Add historical slot frequency weight
+  // Add historical slot frequency weight + Quantum phase/tunneling refinement
+  const quantumStateM4 = computeQuantumState(allDraws, targetSlot, targetDate, drawName);
   const sortedCandidates = Array.from(candidateScores.entries()).map(([num, data]) => {
     const stat = statsMap.get(num);
     const freqBonus = stat ? (stat.count / maxCount) * 15 : 0;
     const gapBonus = stat && stat.currentGap > 10 ? 5 : 0;
+    const qBonus = (quantumStateM4.amplitudes[num] || 0) * 14;
+    const totalScore = data.score + freqBonus + gapBonus + qBonus;
     return {
       num,
       origin: data.origin,
-      totalScore: data.score + freqBonus + gapBonus,
+      score: totalScore,
+      totalScore,
       freqCount: stat?.count || 0,
       currentGap: stat?.currentGap || 0,
     };
@@ -275,28 +279,13 @@ export function runMethod4(
 
   sortedCandidates.sort((a, b) => b.totalScore - a.totalScore || a.num - b.num);
 
-  // Two-Sure Anchor Optimization for Method 4: Structure top 5 around the highest co-occurring matrix pair
-  const matrixPairMap = buildPairCoOccurrenceMap(allDraws.slice(0, 150));
-  const topCandidatesM4 = sortedCandidates.slice(0, 12).map((c) => c.num);
-  const bestMatrixPair = findBestCoOccurringPair(topCandidatesM4, matrixPairMap);
-
-  let selected: typeof sortedCandidates = [];
-  if (bestMatrixPair) {
-    const [p1, p2] = bestMatrixPair;
-    const it1 = sortedCandidates.find((c) => c.num === p1)!;
-    const it2 = sortedCandidates.find((c) => c.num === p2)!;
-    const rem = sortedCandidates.filter((c) => c.num !== p1 && c.num !== p2);
-    rem.sort((a, b) => {
-      const coA = (matrixPairMap.get(`${Math.min(a.num, p1)}-${Math.max(a.num, p1)}`) || 0) +
-                  (matrixPairMap.get(`${Math.min(a.num, p2)}-${Math.max(a.num, p2)}`) || 0);
-      const coB = (matrixPairMap.get(`${Math.min(b.num, p1)}-${Math.max(b.num, p1)}`) || 0) +
-                  (matrixPairMap.get(`${Math.min(b.num, p2)}-${Math.max(b.num, p2)}`) || 0);
-      return (coB * 0.5 + b.totalScore) - (coA * 0.5 + a.totalScore);
-    });
-    selected = [it1, it2, ...rem.slice(0, 3)];
-  } else {
-    selected = sortedCandidates.slice(0, 5);
-  }
+  // QUBO 5-Ball Spin Coupling Optimization for Method 4
+  const matrixPairMap = buildPairCoOccurrenceMap(allDraws.slice(0, 180));
+  let selected = solveQubo5Selection(sortedCandidates, matrixPairMap, quantumStateM4, {
+    quantumGain: 0.25,
+    couplingLambda: 0.045,
+    poolLimit: 18,
+  });
 
   // Complete to 5 if matrix was short
   if (selected.length < 5) {
@@ -306,6 +295,7 @@ export function runMethod4(
         selected.push({
           num: f.num,
           origin: 'Top-Fréquence Matrice',
+          score: 10,
           totalScore: 10,
           freqCount: f.count,
           currentGap: f.currentGap,
@@ -383,18 +373,18 @@ export function evaluateAllMethodsRanking(
 
   const methodKeys = ['method1', 'method2', 'method3', 'method4', 'method5'] as const;
 
-  // Evaluate across sample draws
+  // Evaluate across sample draws using STRICT prior-day causality (drawDate < draw.drawDate)
   evaluatedDraws.forEach((draw, dIdx) => {
-    // History available at the time of this draw
-    const trainingHistory = allDraws.slice(dIdx + 1);
+    const priorDayDraws = getStrictlyPriorDraws(allDraws.slice(dIdx + 1), draw.drawDate);
+    const trainingHistory = priorDayDraws.length >= 15 ? priorDayDraws : allDraws.slice(dIdx + 1);
     if (trainingHistory.length < 15) return;
 
-    // Generate predictions for all 5 methods for this draw's context
-    const m1 = runMethod1(trainingHistory, draw.slot, 180);
+    // Generate predictions for all 5 methods for this draw's fixed daily context
+    const m1 = runMethod1(trainingHistory, draw.slot, 180, draw.drawName, draw.drawIndex, draw.drawDate);
     const m2 = runMethod2(trainingHistory, draw.slot, draw.drawDate, draw.drawTime, 'enriched');
-    const m3 = runMethod3(trainingHistory, draw.slot, draw.drawDate, 10);
+    const m3 = runMethod3(trainingHistory, draw.slot, draw.drawDate, 10, draw.drawName, true);
     const m4 = runMethod4(trainingHistory, draw.slot, draw.drawDate, draw.drawTime, draw.drawName);
-    const m5 = runMethod5(trainingHistory, draw.slot, draw.drawTime);
+    const m5 = runMethod5(trainingHistory, draw.slot, draw.drawTime, draw.drawDate);
 
     const predictions: Record<'method1' | 'method2' | 'method3' | 'method4' | 'method5', number[]> = {
       method1: m1.top5.map((x) => x.num),

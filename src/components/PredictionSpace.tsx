@@ -9,6 +9,8 @@ import {
 } from '../utils/algorithms';
 import { runMethod4 } from '../utils/matrixAlgorithm';
 import { runMethod5 } from '../utils/ghanaWebAlgorithm';
+import { computeQuantumState, getStrictlyPriorDraws } from '../utils/quantumCalibration';
+import { getOrLockDailyPrediction } from '../utils/dailyPredictionLedger';
 import { GHANA_WEB_SOURCE_URL } from '../data/ghanaWebData';
 import { THEORETICAL_ODDS } from '../utils/probability';
 import { LotteryBall } from './LotteryBall';
@@ -82,60 +84,126 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
 
   const isDrawCompleted = !!pastOfficialDraw;
 
-  // FREEZE PAST PREDICTIONS: If the draw hour is past and present in history,
-  // training history is strictly restricted to draws that took place BEFORE this draw!
-  // This guarantees that past predictions are frozen and never mutated retroactively.
+  // STRICT DAILY CAUSAL LOCK:
+  // Any prediction for `selectedDate` uses exclusively draws from days strictly BEFORE `selectedDate`
+  // (`drawDate < selectedDate`). Once locked for a day, predictions stay 100% fixed;
+  // improvements from today's outcomes only take effect on subsequent days (J+1).
   const effectiveDraws = useMemo(() => {
+    const priorDayDraws = getStrictlyPriorDraws(draws, selectedDate);
     if (pastOfficialDraw) {
       const idx = draws.findIndex((d) => d.id === pastOfficialDraw.id);
       if (idx !== -1) {
-        return draws.slice(idx + 1);
+        const beforeDraw = draws.slice(idx + 1);
+        return priorDayDraws.length <= beforeDraw.length ? priorDayDraws : beforeDraw;
       }
     }
-    return draws;
-  }, [draws, pastOfficialDraw]);
+    return priorDayDraws;
+  }, [draws, selectedDate, pastOfficialDraw]);
 
-  // Compute Method 1 with case-by-case analysis
+  const targetGameName = pastOfficialDraw?.drawName || currentSlotDef.name;
+
+  // Daily Immutable Locked Snapshot (LocalStorage)
+  const lockedDaily = useMemo(() => {
+    return getOrLockDailyPrediction(
+      draws,
+      selectedDate,
+      selectedSlotKey,
+      currentSlotDef.time,
+      targetGameName
+    );
+  }, [draws, selectedDate, selectedSlotKey, currentSlotDef.time, targetGameName]);
+
+  // Causal Quantum State Vector for telemetry display
+  const quantumState = useMemo(() => {
+    return computeQuantumState(effectiveDraws, selectedSlotKey, selectedDate, targetGameName);
+  }, [effectiveDraws, selectedSlotKey, selectedDate, targetGameName]);
+
+  // Compute Method 1 with case-by-case analysis & daily lock preservation
   const method1 = useMemo(() => {
-    return runMethod1(
+    const res = runMethod1(
       effectiveDraws,
       selectedSlotKey,
       365,
-      pastOfficialDraw?.drawName || currentSlotDef.name
+      targetGameName,
+      undefined,
+      selectedDate
     );
-  }, [effectiveDraws, selectedSlotKey, pastOfficialDraw, currentSlotDef.name]);
+    // Preserve exact locked daily picks if snapshot was frozen earlier today
+    if (lockedDaily && lockedDaily.method1.length === 5) {
+      const topMap = new Map(res.top5.map((t) => [t.num, t]));
+      const lockedTop5 = lockedDaily.method1.map(
+        (num, i) => topMap.get(num) || res.top5[i] || { num, frequency: 0, gap: 0, score: 0.8 }
+      );
+      return { ...res, top5: lockedTop5 };
+    }
+    return res;
+  }, [effectiveDraws, selectedSlotKey, targetGameName, selectedDate, lockedDaily]);
 
-  // Compute Method 2
+  // Compute Method 2 with daily lock preservation
   const method2 = useMemo(() => {
-    return runMethod2(effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, chanceVariant);
-  }, [effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, chanceVariant]);
+    const res = runMethod2(effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, chanceVariant);
+    if (chanceVariant === 'enriched' && lockedDaily && lockedDaily.method2.length === 5) {
+      const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
+      const lockedRec = lockedDaily.method2.map(
+        (num, i) =>
+          recMap.get(num) ||
+          res.recommended5[i] || { num, origin: 'chance' as const, freqCount: 0, currentGap: 0 }
+      );
+      return { ...res, recommended5: lockedRec };
+    }
+    return res;
+  }, [effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, chanceVariant, lockedDaily]);
 
-  // Compute Method 3 with case-by-case analysis & game name
+  // Compute Method 3 with case-by-case analysis, game name & daily lock preservation
   const method3 = useMemo(() => {
-    return runMethod3(
+    const res = runMethod3(
       effectiveDraws,
       selectedSlotKey,
       selectedDate,
       20,
-      pastOfficialDraw?.drawName || currentSlotDef.name
+      targetGameName
     );
-  }, [effectiveDraws, selectedSlotKey, selectedDate, pastOfficialDraw, currentSlotDef.name]);
+    if (lockedDaily && lockedDaily.method3.length === 5) {
+      const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
+      const lockedRec = lockedDaily.method3.map(
+        (num, i) => recMap.get(num) || res.recommended5[i]
+      );
+      return { ...res, recommended5: lockedRec };
+    }
+    return res;
+  }, [effectiveDraws, selectedSlotKey, selectedDate, targetGameName, lockedDaily]);
 
-  // Compute Method 4 (Matrices Côte d'Ivoire from Loto Matrice Plus)
+  // Compute Method 4 (Matrices Côte d'Ivoire from Loto Matrice Plus) with daily lock
   const method4 = useMemo(() => {
-    return runMethod4(
+    const res = runMethod4(
       effectiveDraws,
       selectedSlotKey,
       selectedDate,
       currentSlotDef.time,
-      pastOfficialDraw?.drawName || currentSlotDef.name
+      targetGameName
     );
-  }, [effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, pastOfficialDraw, currentSlotDef.name]);
+    if (lockedDaily && lockedDaily.method4.length === 5) {
+      const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
+      const lockedRec = lockedDaily.method4.map(
+        (num, i) => recMap.get(num) || res.recommended5[i]
+      );
+      return { ...res, recommended5: lockedRec };
+    }
+    return res;
+  }, [effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, targetGameName, lockedDaily]);
 
-  // Compute Method 5 (GhanaWeb Solutions Forecast + Output Frequencies Collaboration)
+  // Compute Method 5 (GhanaWeb Solutions Forecast + Output Frequencies) with daily lock
   const method5 = useMemo(() => {
-    return runMethod5(effectiveDraws, selectedSlotKey, currentSlotDef.time);
-  }, [effectiveDraws, selectedSlotKey, currentSlotDef.time]);
+    const res = runMethod5(effectiveDraws, selectedSlotKey, currentSlotDef.time, selectedDate);
+    if (lockedDaily && lockedDaily.method5.length === 5) {
+      const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
+      const lockedRec = lockedDaily.method5.map(
+        (num, i) => recMap.get(num) || res.recommended5[i]
+      );
+      return { ...res, recommended5: lockedRec };
+    }
+    return res;
+  }, [effectiveDraws, selectedSlotKey, currentSlotDef.time, selectedDate, lockedDaily]);
 
   // Compute Consensus across all 5 methods
   const consensus = useMemo(() => {
@@ -251,15 +319,78 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
             </div>
           </div>
         ) : (
-          <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3 flex items-center justify-between text-xs text-emerald-950 font-medium">
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-950">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <Lock className="w-4 h-4 text-[#0F3E2E] shrink-0" />
               <span>
-                <strong>Prochain Tirage en Attente ({currentSlotDef.time} · {currentSlotDef.name}) :</strong> Prédictions actives calculées en direct sur le dernier état certifié.
+                <strong>Prédiction Journalière Figée ({selectedDate} · {currentSlotDef.time}) :</strong> Calcul verrouillé sur la base arrêtée au <span className="font-mono font-semibold">{lockedDaily.cutoffDate}</span>. Toute optimisation issue des tirages d'aujourd'hui s'appliquera uniquement aux <strong>jours suivants</strong>.
               </span>
             </div>
+            <span className="text-[11px] font-mono text-emerald-800 whitespace-nowrap shrink-0">
+              Verrouillé · {lockedDaily.lockedAt.slice(11, 16)} UTC
+            </span>
           </div>
         )}
+      </div>
+
+      {/* Quantum QUBO Synthesis Panel */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="font-heading font-bold text-sm sm:text-base text-slate-900 flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-[#0F3E2E]" />
+              <span>Synthèse Quantique QUBO (Affûtage Multi-États des 5 Méthodes)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Minimisation d'énergie conjointe sur 5 boules combinant interférence de phase harmonique, tunneling Machine→Gagnant et apprentissage inter-journalier ({quantumState.cutoffDate}).
+            </p>
+          </div>
+          <button
+            onClick={() =>
+              setTicketModalData({
+                isOpen: true,
+                numbers: lockedDaily.quantumTop5,
+                sourceMethod: 'Synthèse Quantique QUBO',
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#0F3E2E] hover:bg-[#0A291E] text-white rounded-md text-xs font-heading font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+          >
+            <Ticket className="w-3.5 h-3.5 text-[#FE932C]" />
+            <span>Créer un Ticket Quantique</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {lockedDaily.quantumTop5.map((num, idx) => {
+            const qInfo = quantumState.topQuantumCandidates.find((c) => c.num === num);
+            return (
+              <div
+                key={num}
+                className="flex items-center gap-2.5 p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                <LotteryBall number={num} variant={idx < 2 ? 'hot' : 'emerald'} size="lg" />
+                <div className="text-left">
+                  <div className="text-xs font-heading font-bold text-slate-900">
+                    Rang Q{idx + 1} · N°{num}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                    Phase {((quantumState.harmonicResonance[num] || 0) * 100).toFixed(0)}% · Tunnel {((quantumState.machineTunneling[num] || 0) * 100).toFixed(0)}%
+                    {qInfo ? ` · Ψ ${(qInfo.probability * 100).toFixed(0)}%` : ''}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="border-t border-slate-100 pt-3 grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-slate-600">
+          {quantumState.nextDayOptimizationNotes.map((note, idx) => (
+            <div key={idx} className="flex items-start gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#0F3E2E] shrink-0 mt-0.5" />
+              <span>{note}</span>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Consensus Panel (Section B.5) */}
