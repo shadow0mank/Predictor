@@ -9,6 +9,7 @@ import {
   HourlySlotRanking,
 } from '../types/lottery';
 import {
+  computeEwmaFrequencies,
   computeNumberStatistics,
   buildPairCoOccurrenceMap,
 } from './probability';
@@ -261,14 +262,19 @@ export function runMethod4(
     }
   });
 
-  // Add historical slot frequency weight + Quantum phase/tunneling refinement
+  // Add historical slot frequency + EWMA recency + Gap-0 empirical lift + Quantum refinement
   const quantumStateM4 = computeQuantumState(allDraws, targetSlot, targetDate, drawName);
+  const slotEwmaM4 = computeEwmaFrequencies(allDraws.filter((d) => d.slot === targetSlot), 40, 200);
+  const globalEwmaM4 = computeEwmaFrequencies(allDraws, 45, 250);
+  const immediateWinM4 = new Set<number>(allDraws[0]?.numbers || []);
+
   const sortedCandidates = Array.from(candidateScores.entries()).map(([num, data]) => {
     const stat = statsMap.get(num);
-    const freqBonus = stat ? (stat.count / maxCount) * 15 : 0;
-    const gapBonus = stat && stat.currentGap > 10 ? 5 : 0;
-    const qBonus = (quantumStateM4.amplitudes[num] || 0) * 14;
-    const totalScore = data.score + freqBonus + gapBonus + qBonus;
+    const freqBonus = stat ? (stat.count / maxCount) * 14 : 0;
+    const ewmaBonus = ((slotEwmaM4[num] || 0) * 0.45 + (globalEwmaM4[num] || 0) * 0.55) * 24;
+    const gapZeroBonus = immediateWinM4.has(num) ? 10 : stat && stat.currentGap >= 3 && stat.currentGap <= 10 ? 5 : 0;
+    const qBonus = (quantumStateM4.amplitudes[num] || 0) * 18;
+    const totalScore = data.score + freqBonus + ewmaBonus + gapZeroBonus + qBonus;
     return {
       num,
       origin: data.origin,
@@ -284,16 +290,24 @@ export function runMethod4(
   // QUBO 5-Ball Spin Coupling Optimization for Method 4
   const matrixPairMap = buildPairCoOccurrenceMap(allDraws.slice(0, 180));
   let selected = solveQubo5Selection(sortedCandidates, matrixPairMap, quantumStateM4, {
-    quantumGain: 0.25,
-    couplingLambda: 0.045,
-    poolLimit: 18,
+    quantumGain: 0.18,
+    couplingLambda: 0.08,
+    poolLimit: 12,
   });
 
-  // Complete to 5 if matrix was short
+  // Strictly deduplicate and complete to 5 distinct numbers if needed
+  const seenM4 = new Set<number>();
+  selected = selected.filter((s) => {
+    if (seenM4.has(s.num)) return false;
+    seenM4.add(s.num);
+    return true;
+  });
+
   if (selected.length < 5) {
     const byFreq = [...stats].sort((a, b) => b.count - a.count);
     for (const f of byFreq) {
-      if (!selected.some((s) => s.num === f.num)) {
+      if (!seenM4.has(f.num)) {
+        seenM4.add(f.num);
         selected.push({
           num: f.num,
           origin: 'Top-Fréquence Matrice',

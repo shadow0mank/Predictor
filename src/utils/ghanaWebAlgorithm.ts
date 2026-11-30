@@ -1,5 +1,6 @@
 import { Draw, DrawSlot, Method5Result } from '../types/lottery';
 import {
+  computeEwmaFrequencies,
   computeNumberStatistics,
   buildPairCoOccurrenceMap,
 } from './probability';
@@ -190,8 +191,11 @@ export function runMethod5(
   // Sort candidates strictly by total calibrated score in descending order
   synergyDetails.sort((a, b) => b.totalScore - a.totalScore);
 
-  // QUBO 5-Ball Spin Coupling Optimization for Method 5
+  // QUBO 5-Ball Spin Coupling Optimization for Method 5 + EWMA + Gap-0 Empirical Lift
   const pairMapM5 = buildPairCoOccurrenceMap(activeDraws.slice(0, 200));
+  const slotEwmaM5 = computeEwmaFrequencies(activeDraws, 40, 180);
+  const globalEwmaM5 = computeEwmaFrequencies(allDraws, 45, 250);
+  const immediateWinM5 = new Set<number>(allDraws[0]?.numbers || []);
   const quantumStateM5 = computeQuantumState(
     allDraws,
     targetSlot,
@@ -201,15 +205,20 @@ export function runMethod5(
 
   const quboPoolM5 = synergyDetails.map((s) => ({
     ...s,
-    score: s.totalScore + (quantumStateM5.amplitudes[s.num] || 0) * 18,
+    score:
+      s.totalScore +
+      (quantumStateM5.amplitudes[s.num] || 0) * 20 +
+      ((slotEwmaM5[s.num] || 0) * 0.45 + (globalEwmaM5[s.num] || 0) * 0.55) * 16 +
+      (immediateWinM5.has(s.num) ? 7 : 0),
   }));
 
   const quboSelectedM5 = solveQubo5Selection(quboPoolM5, pairMapM5, quantumStateM5, {
-    quantumGain: 0.28,
-    couplingLambda: 0.045,
-    poolLimit: Math.min(14, quboPoolM5.length),
+    quantumGain: 0.18,
+    couplingLambda: 0.08,
+    poolLimit: Math.min(12, quboPoolM5.length),
   });
 
+  const seenM5 = new Set<number>();
   const finalTop5: {
     num: number;
     origin: string;
@@ -218,15 +227,23 @@ export function runMethod5(
     slotFrequency: number;
     globalFrequency: number;
     currentGap: number;
-  }[] = quboSelectedM5.slice(0, 5).map((item) => ({
-    num: item.num,
-    origin: item.origin,
-    category: item.category,
-    score: item.totalScore,
-    slotFrequency: item.slotFrequency,
-    globalFrequency: item.globalFrequency,
-    currentGap: item.currentGap,
-  }));
+  }[] = [];
+
+  for (const item of quboSelectedM5) {
+    if (!seenM5.has(item.num)) {
+      seenM5.add(item.num);
+      finalTop5.push({
+        num: item.num,
+        origin: item.origin,
+        category: item.category,
+        score: item.totalScore,
+        slotFrequency: item.slotFrequency,
+        globalFrequency: item.globalFrequency,
+        currentGap: item.currentGap,
+      });
+      if (finalTop5.length === 5) break;
+    }
+  }
 
   // Fallback if less than 5 candidates
   if (finalTop5.length < 5) {

@@ -104,7 +104,7 @@ export function generateSimulatedDraw(
   const studyKeys: ('M1' | 'M2' | 'M3' | 'M4' | 'M5')[] = ['M1', 'M2', 'M3', 'M4', 'M5'];
 
   studyKeys.forEach((key) => {
-    const list = methodPicks[key];
+    const list = Array.from(new Set(methodPicks[key]));
     list.forEach((num, rankIdx) => {
       const cur = candidateScores.get(num) || {
         score: 0,
@@ -115,7 +115,9 @@ export function generateSimulatedDraw(
       // Base weight inversely proportional to position in each method
       const posWeight = 50 - rankIdx * 7; // 50, 43, 36, 29, 22
       cur.score += posWeight;
-      cur.endorsingMethods.push(key);
+      if (!cur.endorsingMethods.includes(key)) {
+        cur.endorsingMethods.push(key);
+      }
       cur.rankSum += rankIdx + 1;
 
       candidateScores.set(num, cur);

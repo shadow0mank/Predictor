@@ -118,7 +118,7 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
     return computeQuantumState(effectiveDraws, selectedSlotKey, selectedDate, targetGameName);
   }, [effectiveDraws, selectedSlotKey, selectedDate, targetGameName]);
 
-  // Compute Method 1 with case-by-case analysis & daily lock preservation
+  // Compute Method 1 with case-by-case analysis & daily lock preservation (duplicate-free)
   const method1 = useMemo(() => {
     const res = runMethod1(
       effectiveDraws,
@@ -128,33 +128,38 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
       undefined,
       selectedDate
     );
-    // Preserve exact locked daily picks if snapshot was frozen earlier today
     if (lockedDaily && lockedDaily.method1.length === 5) {
       const topMap = new Map(res.top5.map((t) => [t.num, t]));
-      const lockedTop5 = lockedDaily.method1.map(
-        (num, i) => topMap.get(num) || res.top5[i] || { num, frequency: 0, gap: 0, score: 0.8 }
+      const uniqueLocked = Array.from(new Set(lockedDaily.method1)).slice(0, 5);
+      const lockedTop5 = uniqueLocked.map(
+        (num) => topMap.get(num) || { num, frequency: 0, gap: 0, score: 0.85 }
       );
       return { ...res, top5: lockedTop5 };
     }
     return res;
   }, [effectiveDraws, selectedSlotKey, targetGameName, selectedDate, lockedDaily]);
 
-  // Compute Method 2 with daily lock preservation
+  // Compute Method 2 with daily lock preservation (duplicate-free)
   const method2 = useMemo(() => {
     const res = runMethod2(effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, chanceVariant);
     if (chanceVariant === 'enriched' && lockedDaily && lockedDaily.method2.length === 5) {
       const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
-      const lockedRec = lockedDaily.method2.map(
-        (num, i) =>
-          recMap.get(num) ||
-          res.recommended5[i] || { num, origin: 'chance' as const, freqCount: 0, currentGap: 0 }
+      const uniqueLocked = Array.from(new Set(lockedDaily.method2)).slice(0, 5);
+      const lockedRec = uniqueLocked.map(
+        (num) =>
+          recMap.get(num) || {
+            num,
+            origin: 'chance' as const,
+            freqCount: 0,
+            currentGap: 0,
+          }
       );
       return { ...res, recommended5: lockedRec };
     }
     return res;
   }, [effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, chanceVariant, lockedDaily]);
 
-  // Compute Method 3 with case-by-case analysis, game name & daily lock preservation
+  // Compute Method 3 with case-by-case analysis, game name & daily lock preservation (duplicate-free)
   const method3 = useMemo(() => {
     const res = runMethod3(
       effectiveDraws,
@@ -165,15 +170,29 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
     );
     if (lockedDaily && lockedDaily.method3.length === 5) {
       const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
-      const lockedRec = lockedDaily.method3.map(
-        (num, i) => recMap.get(num) || res.recommended5[i]
+      const uniqueLocked = Array.from(new Set(lockedDaily.method3)).slice(0, 5);
+      const lockedRec = uniqueLocked.map(
+        (num) =>
+          recMap.get(num) || {
+            num,
+            modelScore: 0.88,
+            freqOnT: 0,
+            gap: 0,
+            matrixPos: {
+              row: Math.floor((num - 1) / 10),
+              col: (num - 1) % 10,
+            },
+            formula: `Verrouillé J (${num})`,
+            formulaName: 'Rétro-Ingénierie Figée',
+            sourceOrigin: `Snapshot du ${selectedDate}`,
+          }
       );
       return { ...res, recommended5: lockedRec };
     }
     return res;
   }, [effectiveDraws, selectedSlotKey, selectedDate, targetGameName, lockedDaily]);
 
-  // Compute Method 4 (Matrices Côte d'Ivoire from Loto Matrice Plus) with daily lock
+  // Compute Method 4 (Matrices Côte d'Ivoire from Loto Matrice Plus) with daily lock (duplicate-free)
   const method4 = useMemo(() => {
     const res = runMethod4(
       effectiveDraws,
@@ -184,21 +203,38 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
     );
     if (lockedDaily && lockedDaily.method4.length === 5) {
       const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
-      const lockedRec = lockedDaily.method4.map(
-        (num, i) => recMap.get(num) || res.recommended5[i]
+      const uniqueLocked = Array.from(new Set(lockedDaily.method4)).slice(0, 5);
+      const lockedRec = uniqueLocked.map(
+        (num) =>
+          recMap.get(num) || {
+            num,
+            origin: 'Paire Clé Matrice',
+            freqCount: 0,
+            currentGap: 0,
+          }
       );
       return { ...res, recommended5: lockedRec };
     }
     return res;
   }, [effectiveDraws, selectedSlotKey, selectedDate, currentSlotDef.time, targetGameName, lockedDaily]);
 
-  // Compute Method 5 (GhanaWeb Solutions Forecast + Output Frequencies) with daily lock
+  // Compute Method 5 (GhanaWeb Solutions Forecast + Output Frequencies) with daily lock (duplicate-free)
   const method5 = useMemo(() => {
     const res = runMethod5(effectiveDraws, selectedSlotKey, currentSlotDef.time, selectedDate);
     if (lockedDaily && lockedDaily.method5.length === 5) {
       const recMap = new Map(res.recommended5.map((r) => [r.num, r]));
-      const lockedRec = lockedDaily.method5.map(
-        (num, i) => recMap.get(num) || res.recommended5[i]
+      const uniqueLocked = Array.from(new Set(lockedDaily.method5)).slice(0, 5);
+      const lockedRec = uniqueLocked.map(
+        (num) =>
+          recMap.get(num) || {
+            num,
+            origin: 'Prédiction · Permutation',
+            category: 'Prédiction' as const,
+            score: 50,
+            slotFrequency: 0,
+            globalFrequency: 0,
+            currentGap: 0,
+          }
       );
       return { ...res, recommended5: lockedRec };
     }

@@ -201,14 +201,16 @@ export function findBestCoOccurringPair(
   candidates: number[],
   pairMap: Map<string, number>
 ): [number, number] | null {
-  if (candidates.length < 2) return null;
+  const unique = Array.from(new Set(candidates)).filter((n) => n >= 1 && n <= 90);
+  if (unique.length < 2) return null;
   let bestPair: [number, number] | null = null;
   let maxCoCount = -1;
 
-  for (let i = 0; i < candidates.length; i++) {
-    for (let j = i + 1; j < candidates.length; j++) {
-      const a = Math.min(candidates[i], candidates[j]);
-      const b = Math.max(candidates[i], candidates[j]);
+  for (let i = 0; i < unique.length; i++) {
+    for (let j = i + 1; j < unique.length; j++) {
+      const a = Math.min(unique[i], unique[j]);
+      const b = Math.max(unique[i], unique[j]);
+      if (a === b) continue;
       const count = pairMap.get(`${a}-${b}`) || 0;
       if (count > maxCoCount) {
         maxCoCount = count;
@@ -218,3 +220,40 @@ export function findBestCoOccurringPair(
   }
   return bestPair;
 }
+
+/**
+ * Computes normalized Exponentially Weighted Moving Average (EWMA) frequencies [0..1]
+ * across draws (newest first) for crisp temporal momentum sensitivity.
+ */
+export function computeEwmaFrequencies(
+  draws: Draw[],
+  halfLifeDraws: number = 45,
+  maxDraws: number = 300
+): Record<number, number> {
+  const scores = new Float64Array(91);
+  const limit = Math.min(draws.length, maxDraws);
+  const decayBase = Math.LN2 / Math.max(5, halfLifeDraws);
+
+  for (let i = 0; i < limit; i++) {
+    const w = Math.exp(-i * decayBase);
+    const nums = draws[i].numbers;
+    for (let k = 0; k < nums.length; k++) {
+      const n = nums[k];
+      if (n >= 1 && n <= 90) {
+        scores[n] += w;
+      }
+    }
+  }
+
+  let maxVal = 0.0001;
+  for (let n = 1; n <= 90; n++) {
+    if (scores[n] > maxVal) maxVal = scores[n];
+  }
+
+  const out: Record<number, number> = {};
+  for (let n = 1; n <= 90; n++) {
+    out[n] = scores[n] / maxVal;
+  }
+  return out;
+}
+
