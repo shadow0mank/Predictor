@@ -1,12 +1,12 @@
 import { Draw, DrawSlot, MethodId } from '../types/lottery';
-import { SLOTS_CONFIG } from '../data/seedDraws';
+import { resolveExpectedGameName, SLOTS_CONFIG } from '../data/seedDraws';
 import {
   computeSuccessReport,
   getOrLockDailyPrediction,
   SuccessReportOutput,
 } from './dailyPredictionLedger';
 import { computeQuantumState, getStrictlyPriorDraws } from './quantumCalibration';
-import { buildPairCoOccurrenceMap } from './probability';
+import { buildPairCoOccurrenceMap, computeEwmaFrequencies } from './probability';
 
 export type EngineKey = MethodId | 'quantum';
 
@@ -110,12 +110,20 @@ const ALL_ENGINE_KEYS: EngineKey[] = [
 
 function computeSlotEngineProfiles(
   report: SuccessReportOutput,
-  slot: DrawSlot
+  slot: DrawSlot,
+  slotTime: string
 ): {
   profiles: Record<EngineKey, EngineBilanProfile>;
   ordered: EngineBilanProfile[];
 } {
-  const slotEntries = report.entries.filter((e) => e.slot === slot);
+  const hourPrefix = slotTime.slice(0, 2);
+  const exactHourEntries = report.entries.filter(
+    (e) => e.drawTime && e.drawTime.startsWith(hourPrefix)
+  );
+  const slotEntries =
+    exactHourEntries.length >= 8
+      ? exactHourEntries
+      : report.entries.filter((e) => e.slot === slot);
   const slotTotal = Math.max(1, slotEntries.length);
 
   const slotHitsMap: Record<EngineKey, number> = {
@@ -134,17 +142,33 @@ function computeSlotEngineProfiles(
     method4: 0,
     method5: 0,
   };
+  const slotTwoSureMap: Record<EngineKey, number> = {
+    quantum: 0,
+    method1: 0,
+    method2: 0,
+    method3: 0,
+    method4: 0,
+    method5: 0,
+  };
 
   slotEntries.forEach((entry) => {
-    const perEngineThisDraw = new Set<EngineKey>();
+    const perEngineCount: Record<EngineKey, number> = {
+      quantum: 0,
+      method1: 0,
+      method2: 0,
+      method3: 0,
+      method4: 0,
+      method5: 0,
+    };
     entry.winningMatches.forEach((wm) => {
       wm.foundBy.forEach((hit) => {
         slotHitsMap[hit.methodId]++;
-        perEngineThisDraw.add(hit.methodId);
+        perEngineCount[hit.methodId]++;
       });
     });
-    perEngineThisDraw.forEach((k) => {
-      slotDrawsWithHitMap[k]++;
+    ALL_ENGINE_KEYS.forEach((k) => {
+      if (perEngineCount[k] >= 1) slotDrawsWithHitMap[k]++;
+      if (perEngineCount[k] >= 2) slotTwoSureMap[k]++;
     });
   });
 
@@ -166,15 +190,17 @@ function computeSlotEngineProfiles(
 
     const sHits = slotHitsMap[key];
     const sDrawsWith = slotDrawsWithHitMap[key];
+    const sTwoSure = slotTwoSureMap[key];
     const sHitRate = Number(((sDrawsWith / slotTotal) * 100).toFixed(1));
 
-    // Combined empirical trust weight learned strictly from the Bilan Succès
+    // Combined empirical trust weight learned strictly from the Bilan Succès (hour-first!)
     const globalNorm = gHits / maxGlobalHits;
     const slotNorm = sHits / maxSlotHits;
-    const twoSureBonus = (gTwoSure / Math.max(1, gEval)) * 0.8;
-    const exactBonus = (gExact / Math.max(1, gHits)) * 0.25;
+    const hourTwoSureBonus = (sTwoSure / slotTotal) * 1.4;
+    const globalTwoSureBonus = (gTwoSure / Math.max(1, gEval)) * 0.5;
+    const exactBonus = (gExact / Math.max(1, gHits)) * 0.2;
     const trustWeight = Number(
-      (0.65 + globalNorm * 0.55 + slotNorm * 0.75 + twoSureBonus + exactBonus).toFixed(3)
+      (0.55 + globalNorm * 0.35 + slotNorm * 1.05 + hourTwoSureBonus + globalTwoSureBonus + exactBonus).toFixed(3)
     );
 
     profiles[key] = {
@@ -197,8 +223,8 @@ function computeSlotEngineProfiles(
   const ordered = Object.values(profiles).sort(
     (a, b) =>
       b.slotHits - a.slotHits ||
-      b.globalHits - a.globalHits ||
-      b.trustWeight - a.trustWeight
+      b.trustWeight - a.trustWeight ||
+      b.globalHits - a.globalHits
   );
 
   return { profiles, ordered };
@@ -216,10 +242,11 @@ export function buildPlayerRecommendationFromBilan(
   slotTime: string,
   gameName: string
 ): SlotPlayRecommendation {
+  const resolvedGameName = resolveExpectedGameName(targetDate, slot, gameName);
   const report = computeSuccessReport(draws, periodDays);
-  const { profiles, ordered: slotEngineRanking } = computeSlotEngineProfiles(report, slot);
+  const { profiles, ordered: slotEngineRanking } = computeSlotEngineProfiles(report, slot, slotTime);
 
-  // Measure which specific numbers [1..90] were actually predicted with success in the Bilan
+  // Measure which specific numbers [1..90] were actually predicted with success in the Bilan (for display context only)
   const bilanGlobalSuccessByNum = new Map<number, number>();
   const bilanSlotSuccessByNum = new Map<number, number>();
 
@@ -253,12 +280,25 @@ export function buildPlayerRecommendationFromBilan(
     .slice(0, 8);
 
   // Use immutable daily locked prediction (strictly causal: J-1)
-  const locked = getOrLockDailyPrediction(draws, targetDate, slot, slotTime, gameName);
+  const locked = getOrLockDailyPrediction(draws, targetDate, slot, slotTime, resolvedGameName);
   const priorDraws = getStrictlyPriorDraws(draws, targetDate).slice(0, 700);
-  const qState = computeQuantumState(priorDraws, slot, targetDate, gameName);
-  const pairMap = buildPairCoOccurrenceMap(
-    priorDraws.filter((d) => d.slot === slot).slice(0, 200)
+  const qState = computeQuantumState(priorDraws, slot, targetDate, resolvedGameName);
+  const hourPrefix = slotTime.slice(0, 2);
+  const exactHourDraws = priorDraws.filter((d) => d.drawTime && d.drawTime.startsWith(hourPrefix));
+  const activeHourDraws =
+    exactHourDraws.length >= 15 ? exactHourDraws : priorDraws.filter((d) => d.slot === slot);
+  const gameDraws = priorDraws.filter(
+    (d) =>
+      d.drawName &&
+      (d.drawName.toUpperCase().includes(resolvedGameName.toUpperCase()) ||
+        resolvedGameName.toUpperCase().includes(d.drawName.toUpperCase()))
   );
+  const activeGameDraws = gameDraws.length >= 8 ? gameDraws : activeHourDraws;
+
+  const hourEwma = computeEwmaFrequencies(activeHourDraws, 42, 200);
+  const gameEwma = computeEwmaFrequencies(activeGameDraws, 35, 160);
+  const immediateWinSet = new Set<number>(priorDraws[0]?.numbers || []);
+  const pairMap = buildPairCoOccurrenceMap(activeHourDraws.slice(0, 200));
 
   const lockedPicksByEngine: Record<EngineKey, number[]> = {
     quantum: locked.quantumTop5,
@@ -269,7 +309,7 @@ export function buildPlayerRecommendationFromBilan(
     method5: locked.method5,
   };
 
-  // Aggregate Bilan-weighted score for every candidate number
+  // Aggregate Bilan-weighted score for every candidate number (NO stale past-hit lock-in bias!)
   const candidateMap = new Map<
     number,
     {
@@ -279,15 +319,15 @@ export function buildPlayerRecommendationFromBilan(
   >();
 
   ALL_ENGINE_KEYS.forEach((engineKey) => {
-    const pickList = lockedPicksByEngine[engineKey] || [];
+    const pickList = Array.from(new Set(lockedPicksByEngine[engineKey] || []));
     const profile = profiles[engineKey];
     pickList.forEach((num, idx) => {
-      const posFactor = Math.max(0.55, 1.0 - idx * 0.1);
+      const posFactor = Math.max(0.55, 1.0 - idx * 0.11);
       const entry = candidateMap.get(num) || {
         rawScore: 0,
         endorsingEngines: [],
       };
-      entry.rawScore += profile.trustWeight * posFactor * 18;
+      entry.rawScore += profile.trustWeight * posFactor * 16;
       entry.endorsingEngines.push({
         id: engineKey,
         shortName: profile.shortName,
@@ -299,20 +339,15 @@ export function buildPlayerRecommendationFromBilan(
     });
   });
 
-  // Also check top 3 pure Quantum candidates in case they complement convergence
+  // Also check top 3 pure Quantum candidates
   qState.topQuantumCandidates.slice(0, 3).forEach((qc) => {
     if (!candidateMap.has(qc.num)) {
       candidateMap.set(qc.num, {
-        rawScore: qc.quboField * 12,
+        rawScore: qc.quboField * 14,
         endorsingEngines: [],
       });
     }
   });
-
-  const maxBilanSuccessCount = Math.max(
-    1,
-    ...Array.from(bilanGlobalSuccessByNum.values())
-  );
 
   const scoredCandidates: Omit<RecommendedNumberDetail, 'rank'>[] = [];
   candidateMap.forEach((data, num) => {
@@ -322,22 +357,31 @@ export function buildPlayerRecommendationFromBilan(
     const hPhase = qState.harmonicResonance[num] || 0;
     const mTunnel = qState.machineTunneling[num] || 0;
 
-    // Multi-engine convergence bonus (non-linear boost when multiple Bilan-proven engines agree)
+    // Balanced multi-engine convergence (capped so 3 cloned EWMA methods can't crowd out M4/M5 breakthroughs)
     const count = data.endorsingEngines.length;
-    const convergenceBonus = count >= 2 ? Math.pow(count, 1.45) * 9.5 : 0;
+    const convergenceBonus = count >= 2 ? Math.min(26, Math.pow(count, 1.15) * 5.2) : 0;
 
-    // Proven Bilan resonance bonus
-    const bilanResonanceBonus =
-      (bilanHits / maxBilanSuccessCount) * 14 + bilanSlotHits * 4.5;
+    // Fresh causal momentum for THIS exact draw hour & game (no static past-month lock-in)
+    const freshMomentBonus =
+      (hourEwma[num] || 0) * 7.5 +
+      (gameEwma[num] || 0) * 6.5 +
+      (immediateWinSet.has(num) ? 3.5 : 0);
+
+    // Light bonus if this number sits at rank #1 of either of the top 2 hour-leader engines
+    const top2Leaders = new Set(slotEngineRanking.slice(0, 2).map((e) => e.id));
+    const leaderAnchorBonus = data.endorsingEngines.some(
+      (e) => e.predictedPos === 1 && top2Leaders.has(e.id)
+    )
+      ? 6.5
+      : 0;
 
     // Quantum alignment bonus
-    const quantumBonus = qAmp * 16 + hPhase * 6 + mTunnel * 6;
+    const quantumBonus = qAmp * 12 + hPhase * 3 + mTunnel * 4;
 
     const decisionScore = Number(
-      (data.rawScore + convergenceBonus + bilanResonanceBonus + quantumBonus).toFixed(2)
+      (data.rawScore + convergenceBonus + freshMomentBonus + leaderAnchorBonus + quantumBonus).toFixed(2)
     );
 
-    // Sort endorsing engines by trustWeight descending
     const sortedEngines = [...data.endorsingEngines].sort(
       (a, b) => profiles[b.id].trustWeight - profiles[a.id].trustWeight
     );
@@ -351,19 +395,19 @@ export function buildPlayerRecommendationFromBilan(
     }
     if (bilanHits > 0) {
       reasonParts.push(
-        `${bilanHits} succès réel${bilanHits > 1 ? 's' : ''} dans le bilan (${bilanSlotHits} sur ce créneau)`
+        `${bilanHits} succès bilan (${bilanSlotHits} sur ce créneau)`
       );
     }
     if (mTunnel >= 0.45) {
-      reasonParts.push('fort signal de transition Machine→Gagnant');
+      reasonParts.push('fort signal Machine→Gagnant');
     } else if (hPhase >= 0.65) {
-      reasonParts.push('phase harmonique proche du retour');
+      reasonParts.push('phase harmonique active');
     }
 
     scoredCandidates.push({
       num,
       decisionScore,
-      confidencePct: 0, // normalized below
+      confidencePct: 0,
       endorsingEngines: sortedEngines,
       bilanSuccessfulPredictionsCount: bilanHits,
       bilanSlotSuccessCount: bilanSlotHits,
@@ -378,7 +422,7 @@ export function buildPlayerRecommendationFromBilan(
   const topScore = Math.max(1, scoredCandidates[0]?.decisionScore || 1);
 
   const rankedCandidates: RecommendedNumberDetail[] = scoredCandidates
-    .slice(0, 8)
+    .slice(0, 10)
     .map((item, idx) => {
       const ratio = item.decisionScore / topScore;
       const conf = Math.min(96, Math.max(54, Math.round(58 + ratio * 36)));
@@ -392,8 +436,19 @@ export function buildPlayerRecommendationFromBilan(
   // 1. Exact Banker (1N)
   const banker1N = rankedCandidates[0];
 
-  // 2. Exact Two-Sure Pair (2N) optimizing Bilan Decision Score + Historical Pair Co-occurrence
-  const topPoolForPair = rankedCandidates.slice(0, 7);
+  // 2. Exact Two-Sure Pair (2N) using normalized historical co-occurrence on the top 6 candidates
+  const topPoolForPair = rankedCandidates.slice(0, 6);
+  let maxPoolCo = 1;
+  for (let i = 0; i < topPoolForPair.length; i++) {
+    for (let j = i + 1; j < topPoolForPair.length; j++) {
+      const a = topPoolForPair[i].num;
+      const b = topPoolForPair[j].num;
+      const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+      const co = pairMap.get(key) || 0;
+      if (co > maxPoolCo) maxPoolCo = co;
+    }
+  }
+
   let bestPair: [number, number] = [
     rankedCandidates[0]?.num || 14,
     rankedCandidates[1]?.num || 28,
@@ -407,10 +462,10 @@ export function buildPlayerRecommendationFromBilan(
       const b = topPoolForPair[j];
       const key = a.num < b.num ? `${a.num}-${b.num}` : `${b.num}-${a.num}`;
       const coOcc = pairMap.get(key) || 0;
-      // Bonus if the #1 Banker is part of the Two-Sure or if both numbers are endorsed by the top slot engine
-      const includesBankerBonus = a.rank === 1 || b.rank === 1 ? 12 : 0;
+      const coNorm = coOcc / maxPoolCo;
+      const includesBankerBonus = a.rank === 1 || b.rank === 1 ? 8 : 0;
       const objective =
-        a.decisionScore + b.decisionScore + coOcc * 4.5 + includesBankerBonus;
+        a.decisionScore + b.decisionScore + coNorm * 14 + includesBankerBonus;
       if (objective > bestPairObjective) {
         bestPairObjective = objective;
         bestPair = [a.num, b.num];
@@ -429,7 +484,7 @@ export function buildPlayerRecommendationFromBilan(
 
   const twoSureRationale = `Duo [${bestPair[0]} - ${bestPair[1]}] retenu pour maximiser le Two-Sure (≥ 2 gagnants) : ${bestPairCoOcc} co-occurrence${bestPairCoOcc > 1 ? 's' : ''} directe${bestPairCoOcc > 1 ? 's' : ''} sur la tranche ${slotTime} et pondération prioritaire sur ${slotEngineRanking[0]?.shortName}.`;
 
-  // 3. Trio (3N) & Quinte (5N)
+  // 3. Trio (3N) & Diversity-Preserving Quinté (5N)
   const trioSet = new Set<number>(bestPair);
   for (const cand of rankedCandidates) {
     if (trioSet.size >= 3) break;
@@ -437,7 +492,15 @@ export function buildPlayerRecommendationFromBilan(
   }
   const trio3N = Array.from(trioSet);
 
+  // Guarantee Quinte 5N includes Trio + #1 pick of the top hour-leader engines if not already covered
   const quinteSet = new Set<number>(trio3N);
+  for (const eng of slotEngineRanking.slice(0, 3)) {
+    if (quinteSet.size >= 5) break;
+    const leadPick = lockedPicksByEngine[eng.id]?.[0];
+    if (leadPick && leadPick >= 1 && leadPick <= 90) {
+      quinteSet.add(leadPick);
+    }
+  }
   for (const cand of rankedCandidates) {
     if (quinteSet.size >= 5) break;
     quinteSet.add(cand.num);
@@ -496,9 +559,15 @@ export function buildDailyFullPlaySheet(
 ): DailyFullPlaySheetItem[] {
   return SLOTS_CONFIG.map((slotDef) => {
     const officialForDate = draws.find(
-      (d) => d.drawDate === targetDate && d.slot === slotDef.slot
+      (d) =>
+        d.drawDate === targetDate &&
+        (d.slot === slotDef.slot || d.drawTime.startsWith(slotDef.time.slice(0, 2)))
     );
-    const gameName = officialForDate?.drawName || slotDef.name;
+    const gameName = resolveExpectedGameName(
+      targetDate,
+      slotDef.slot,
+      officialForDate?.drawName
+    );
     const rec = buildPlayerRecommendationFromBilan(
       draws,
       periodDays,

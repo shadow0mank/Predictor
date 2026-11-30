@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Draw, DrawSlot } from '../types/lottery';
-import { SLOTS_CONFIG } from '../data/seedDraws';
+import { resolveExpectedGameName, SLOTS_CONFIG } from '../data/seedDraws';
 import {
   runMethod1,
   runMethod2,
@@ -100,7 +100,13 @@ export const PredictionSpace: React.FC<PredictionSpaceProps> = ({
     return priorDayDraws;
   }, [draws, selectedDate, pastOfficialDraw]);
 
-  const targetGameName = pastOfficialDraw?.drawName || currentSlotDef.name;
+  const targetGameName = useMemo(() => {
+    return resolveExpectedGameName(
+      selectedDate,
+      selectedSlotKey,
+      pastOfficialDraw?.drawName
+    );
+  }, [selectedDate, selectedSlotKey, pastOfficialDraw]);
 
   // Daily Immutable Locked Snapshot (LocalStorage)
   const lockedDaily = useMemo(() => {

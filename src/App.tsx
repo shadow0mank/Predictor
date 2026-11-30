@@ -28,12 +28,20 @@ export default function App() {
   const [isBiasActive, setIsBiasActive] = useState<boolean>(() => isArtificialBiasActive());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Load complete 14,433 draws history in background seamlessly
+  // Load complete draws history and seamlessly sync latest official draws in background
   useEffect(() => {
     let isMounted = true;
-    loadFullLottoMatricePlusHistory().then((allDraws) => {
-      if (isMounted && allDraws.length > draws.length) {
-        setDraws(allDraws);
+    loadFullLottoMatricePlusHistory().then(async (allDraws) => {
+      if (!isMounted) return;
+      try {
+        const { updatedDraws } = await syncLatestFromLottoMatricePlus(allDraws);
+        if (isMounted) {
+          setDraws(updatedDraws);
+        }
+      } catch {
+        if (isMounted && allDraws.length > draws.length) {
+          setDraws(allDraws);
+        }
       }
     });
     return () => {

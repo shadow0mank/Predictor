@@ -1,4 +1,4 @@
-import { Draw, SlotDefinition } from '../types/lottery';
+import { Draw, DrawSlot, SlotDefinition } from '../types/lottery';
 import { RECENT_LMP_CI_DRAWS } from './recentLottoMatricePlusDraws';
 
 export const SLOTS_CONFIG: SlotDefinition[] = [
@@ -35,6 +35,62 @@ export const SLOTS_CONFIG: SlotDefinition[] = [
     description: 'Tirage officiel de soirée Lonaci sur Loto Matrice Plus',
   },
 ];
+
+const LONACI_WEEKDAY_GAMES: Record<DrawSlot, Record<number, string>> = {
+  morning: {
+    0: 'BÉNÉDICTION',
+    1: 'RÉVEIL',
+    2: 'LA MATINALE',
+    3: 'PREMIÈRE HEURE',
+    4: 'KADO',
+    5: 'CASH',
+    6: 'SOUTRA',
+  },
+  noon: {
+    0: 'PRESTIGE',
+    1: 'ÉTOILE',
+    2: 'ÉMERGENCE',
+    3: 'FORTUNE',
+    4: 'PRIVILÈGE',
+    5: 'SOLUTION',
+    6: 'DIAMANT',
+  },
+  afternoon: {
+    0: 'AWALE',
+    1: 'AKWABA',
+    2: 'SIKA',
+    3: 'BARAKA',
+    4: 'MONNI',
+    5: 'WARI',
+    6: 'MOAYE',
+  },
+  evening: {
+    0: 'AFTERWORK',
+    1: 'AFTERWORK',
+    2: 'AFTERWORK',
+    3: 'AFTERWORK',
+    4: 'AFTERWORK',
+    5: 'AFTERWORK',
+    6: 'AFTERWORK',
+  },
+};
+
+/**
+ * Resolves the exact Lonaci game name for a given date (YYYY-MM-DD) and slot,
+ * matching the official weekday calendar when the official draw has not landed yet.
+ */
+export function resolveExpectedGameName(
+  dateStr: string,
+  slot: DrawSlot,
+  officialName?: string
+): string {
+  if (officialName && officialName.trim().length > 0) {
+    return officialName.trim();
+  }
+  const d = new Date(`${dateStr}T12:00:00Z`);
+  const dow = Number.isNaN(d.getTime()) ? 1 : d.getUTCDay();
+  return LONACI_WEEKDAY_GAMES[slot]?.[dow] || 'RÉVEIL';
+}
 
 const STORAGE_KEY = 'loto_bonheur_ci_draws_lmp_v2';
 const BIAS_STORAGE_KEY = 'loto_bonheur_ci_bias_active';
@@ -115,7 +171,7 @@ export async function syncLatestFromLottoMatricePlus(currentDraws: Draw[]): Prom
           direction: 'DESCENDING',
         },
       ],
-      limit: 5,
+      limit: 35,
     },
   };
 

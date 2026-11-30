@@ -29,7 +29,7 @@ import {
 } from './quantumCalibration';
 import { buildPairCoOccurrenceMap, computeEwmaFrequencies } from './probability';
 
-const DAILY_LEDGER_STORAGE_KEY = 'loto_bonheur_ci_daily_ledger_v3';
+const DAILY_LEDGER_STORAGE_KEY = 'loto_bonheur_ci_daily_ledger_v4';
 
 const METHOD_META: Record<
   MethodId | 'quantum',
@@ -204,16 +204,18 @@ export function getOrLockDailyPrediction(
   const key = `${targetDate}__${slot}`;
   const map = loadLedgerMap();
   const existing = map[key];
-  // Only return cached snapshot if it is valid AND wasn't created during the initial 600-draw pre-load bootstrap
+  const priorDraws = getStrictlyPriorDraws(allDraws, targetDate);
+  const latestPriorDate = priorDraws[0]?.drawDate || '';
+  // Return cached snapshot if it is valid, wasn't bootstrap-only, and isn't missing newly synced prior days (< targetDate)
   if (
     existing &&
-    (!(existing as any).bootstrapOnly || allDraws.length <= 650)
+    (!(existing as any).bootstrapOnly || allDraws.length <= 650) &&
+    (!latestPriorDate || existing.cutoffDate >= latestPriorDate)
   ) {
     return existing;
   }
 
   // Strictly prior draws (< targetDate)
-  const priorDraws = getStrictlyPriorDraws(allDraws, targetDate);
   const qState = computeQuantumState(priorDraws, slot, targetDate, gameName);
 
   const m1 = runMethod1(priorDraws, slot, 365, gameName, undefined, targetDate);

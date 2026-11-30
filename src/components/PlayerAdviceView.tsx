@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Draw, DrawSlot } from '../types/lottery';
-import { SLOTS_CONFIG } from '../data/seedDraws';
+import { resolveExpectedGameName, SLOTS_CONFIG } from '../data/seedDraws';
 import {
   buildDailyFullPlaySheet,
   buildPlayerRecommendationFromBilan,
@@ -65,7 +65,13 @@ export const PlayerAdviceView: React.FC<PlayerAdviceViewProps> = ({
     );
   }, [draws, selectedDate, selectedSlot, slotDef.time]);
 
-  const targetGameName = officialDrawForSelection?.drawName || slotDef.name;
+  const targetGameName = useMemo(() => {
+    return resolveExpectedGameName(
+      selectedDate,
+      selectedSlot,
+      officialDrawForSelection?.drawName
+    );
+  }, [selectedDate, selectedSlot, officialDrawForSelection]);
 
   const recommendation = useMemo(() => {
     return buildPlayerRecommendationFromBilan(

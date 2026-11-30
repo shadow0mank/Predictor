@@ -16,6 +16,7 @@ import { runMethod4 } from './matrixAlgorithm';
 import { runMethod5 } from './ghanaWebAlgorithm';
 import { computeNumberStatistics } from './probability';
 import { getStrictlyPriorDraws } from './quantumCalibration';
+import { resolveExpectedGameName } from '../data/seedDraws';
 
 export interface ChamberBallParticle {
   id: number;
@@ -67,14 +68,15 @@ export function generateSimulatedDraw(
 ): SimulationResult {
   const meta = SLOT_META[slot] || SLOT_META.morning;
   const todayStr = targetDate || new Date().toISOString().split('T')[0];
+  const resolvedGameName = resolveExpectedGameName(todayStr, slot);
   const causalDraws = getStrictlyPriorDraws(draws, todayStr);
   const evalDraws = causalDraws.length >= 10 ? causalDraws : draws;
 
   // 1. Execute all 5 foundational studies on strictly prior closed days
-  const m1 = runMethod1(evalDraws, slot, 365, todayStr);
+  const m1 = runMethod1(evalDraws, slot, 365, resolvedGameName, undefined, todayStr);
   const m2 = runMethod2(evalDraws, slot, todayStr, meta.time, 'enriched');
-  const m3 = runMethod3(evalDraws, slot, todayStr, 20, meta.name, true);
-  const m4 = runMethod4(evalDraws, slot, todayStr, meta.time, meta.name);
+  const m3 = runMethod3(evalDraws, slot, todayStr, 20, resolvedGameName, true);
+  const m4 = runMethod4(evalDraws, slot, todayStr, meta.time, resolvedGameName);
   const m5 = runMethod5(evalDraws, slot, meta.time, todayStr);
 
   // Historical statistics for the slot
